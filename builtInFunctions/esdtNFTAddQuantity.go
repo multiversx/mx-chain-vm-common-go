@@ -109,6 +109,9 @@ func (e *esdtNFTAddQuantity) ProcessBuiltinFunction(
 	}
 
 	value := big.NewInt(0).SetBytes(vmInput.Arguments[2])
+	if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) && value.Cmp(zero) <= 0 {
+		return nil, ErrInvalidNFTQuantity
+	}
 	esdtData.Value.Add(esdtData.Value, value)
 
 	properties := vmcommon.NftSaveArgs{

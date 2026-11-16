@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"math"
 	"math/big"
+	"math/bits"
+	"sync"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
@@ -12,16 +14,19 @@ import (
 )
 
 const numArgsPerAdd = 3
+const maxNoncesToDeletePerCall = 10000
 
 type esdtDeleteMetaData struct {
 	baseActiveHandler
-	allowedAddress []byte
-	delete         bool
-	accounts       vmcommon.AccountsAdapter
-	keyPrefix      []byte
-	marshaller     vmcommon.Marshalizer
-	funcGasCost    uint64
-	function       string
+	allowedAddress      []byte
+	delete              bool
+	accounts            vmcommon.AccountsAdapter
+	keyPrefix           []byte
+	marshaller          vmcommon.Marshalizer
+	enableEpochsHandler vmcommon.EnableEpochsHandler
+	mutExecution        sync.RWMutex
+	funcGasCost         uint64
+	function            string
 }
 
 // ArgsNewESDTDeleteMetadata defines the argument list for new esdt delete metadata built in function
@@ -49,13 +54,14 @@ func NewESDTDeleteMetadataFunc(
 	}
 
 	e := &esdtDeleteMetaData{
-		keyPrefix:      []byte(baseESDTKeyPrefix),
-		marshaller:     args.Marshalizer,
-		funcGasCost:    args.FuncGasCost,
-		accounts:       args.Accounts,
-		allowedAddress: args.AllowedAddress,
-		delete:         args.Delete,
-		function:       core.BuiltInFunctionMultiESDTNFTTransfer,
+		keyPrefix:           []byte(baseESDTKeyPrefix),
+		marshaller:          args.Marshalizer,
+		funcGasCost:         args.FuncGasCost,
+		accounts:            args.Accounts,
+		allowedAddress:      args.AllowedAddress,
+		delete:              args.Delete,
+		enableEpochsHandler: args.EnableEpochsHandler,
+		function:            core.BuiltInFunctionMultiESDTNFTTransfer,
 	}
 
 	e.baseActiveHandler.activeHandler = func() bool {
@@ -66,7 +72,14 @@ func NewESDTDeleteMetadataFunc(
 }
 
 // SetNewGasConfig is called whenever gas cost is changed
-func (e *esdtDeleteMetaData) SetNewGasConfig(_ *vmcommon.GasCost) {
+func (e *esdtDeleteMetaData) SetNewGasConfig(gasCost *vmcommon.GasCost) {
+	if gasCost == nil {
+		return
+	}
+
+	e.mutExecution.Lock()
+	e.funcGasCost = gasCost.BuiltInCost.ESDTNFTBurn
+	e.mutExecution.Unlock()
 }
 
 // ProcessBuiltinFunction resolves ESDT delete and add metadata function call
@@ -90,6 +103,24 @@ func (e *esdtDeleteMetaData) ProcessBuiltinFunction(
 		return nil, ErrInvalidRcvAddr
 	}
 
+	gasRemaining := uint64(0)
+	if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) {
+		numOperations, err := e.countAndValidateOperations(vmInput.Arguments)
+		if err != nil {
+			return nil, err
+		}
+
+		e.mutExecution.RLock()
+		funcGasCost := e.funcGasCost
+		e.mutExecution.RUnlock()
+
+		hi, gasToUse := bits.Mul64(numOperations, funcGasCost)
+		if hi != 0 || vmInput.GasProvided < gasToUse {
+			return nil, ErrNotEnoughGas
+		}
+		gasRemaining = vmInput.GasProvided - gasToUse
+	}
+
 	if e.delete {
 		err := e.deleteMetadata(vmInput.Arguments)
 		if err != nil {
@@ -102,9 +133,75 @@ func (e *esdtDeleteMetaData) ProcessBuiltinFunction(
 		}
 	}
 
-	vmOutput := &vmcommon.VMOutput{ReturnCode: vmcommon.Ok}
+	vmOutput := &vmcommon.VMOutput{
+		ReturnCode:   vmcommon.Ok,
+		GasRemaining: gasRemaining,
+	}
 
 	return vmOutput, nil
+}
+
+func (e *esdtDeleteMetaData) countAndValidateOperations(args [][]byte) (uint64, error) {
+	if !e.delete {
+		if len(args)%numArgsPerAdd != 0 || len(args) < numArgsPerAdd {
+			return 0, ErrInvalidNumOfArgs
+		}
+		return uint64(len(args) / numArgsPerAdd), nil
+	}
+
+	lenArgs := uint64(len(args))
+	if lenArgs < 4 {
+		return 0, ErrInvalidNumOfArgs
+	}
+
+	totalNonces := uint64(0)
+	for i := uint64(0); i+1 < lenArgs; {
+		tokenID := args[i]
+		numIntervalsBig := big.NewInt(0).SetBytes(args[i+1])
+		if !numIntervalsBig.IsUint64() {
+			return 0, ErrInvalidNumOfArgs
+		}
+		numIntervals := numIntervalsBig.Uint64()
+		i += 2
+
+		if !vmcommon.ValidateToken(tokenID) {
+			return 0, ErrInvalidTokenID
+		}
+		if i >= lenArgs || numIntervals == 0 || numIntervals > (lenArgs-i)/2 {
+			return 0, ErrInvalidNumOfArgs
+		}
+
+		for k := uint64(0); k < numIntervals; k++ {
+			j := i + k*2
+			startBig := big.NewInt(0).SetBytes(args[j])
+			endBig := big.NewInt(0).SetBytes(args[j+1])
+			if !startBig.IsUint64() || !endBig.IsUint64() {
+				return 0, ErrInvalidArguments
+			}
+			startIndex := startBig.Uint64()
+			endIndex := endBig.Uint64()
+			if startIndex == 0 {
+				return 0, ErrInvalidNonce
+			}
+			if endIndex < startIndex || endIndex == math.MaxUint64 {
+				return 0, ErrInvalidArguments
+			}
+
+			count := endIndex - startIndex + 1
+			if count > maxNoncesToDeletePerCall || totalNonces > maxNoncesToDeletePerCall-count {
+				return 0, ErrInvalidArguments
+			}
+			totalNonces += count
+		}
+
+		i += numIntervals * 2
+	}
+
+	if totalNonces == 0 {
+		return 0, ErrInvalidNumOfArgs
+	}
+
+	return totalNonces, nil
 }
 
 // input is list(tokenID-numIntervals-list(start,end))

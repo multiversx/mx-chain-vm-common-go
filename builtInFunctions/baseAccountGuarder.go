@@ -24,6 +24,7 @@ type baseAccountGuarder struct {
 	baseActiveHandler
 	marshaller            marshal.Marshalizer
 	guardedAccountHandler vmcommon.GuardedAccountHandler
+	enableEpochsHandler   vmcommon.EnableEpochsHandler
 
 	mutExecution sync.RWMutex
 	funcGasCost  uint64
@@ -45,6 +46,7 @@ func newBaseAccountGuarder(args BaseAccountGuarderArgs) (*baseAccountGuarder, er
 		marshaller:            args.Marshaller,
 		mutExecution:          sync.RWMutex{},
 		guardedAccountHandler: args.GuardedAccountHandler,
+		enableEpochsHandler:   args.EnableEpochsHandler,
 	}
 
 	accGuarder.activeHandler = func() bool {

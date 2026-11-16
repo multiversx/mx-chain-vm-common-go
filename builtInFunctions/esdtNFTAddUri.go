@@ -124,6 +124,13 @@ func (e *esdtNFTAddUri) ProcessBuiltinFunction(
 	if esdtData.TokenMetaData == nil {
 		return nil, ErrNFTDoesNotHaveMetadata
 	}
+	if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) {
+		existingURIsCopyGas := uint64(len(esdtData.TokenMetaData.URIs)) * sliceHeaderSizeForGas * e.gasConfig.DataCopyPerByte
+		gasCostForStore += existingURIsCopyGas
+		if vmInput.GasProvided < e.funcGasCost+gasCostForStore {
+			return nil, ErrNotEnoughGas
+		}
+	}
 
 	metaDataVersion, _, err := getMetaDataVersion(esdtData, e.enableEpochsHandler, e.marshaller)
 	if err != nil {
@@ -159,10 +166,18 @@ func (e *esdtNFTAddUri) ProcessBuiltinFunction(
 	return vmOutput, nil
 }
 
+const minURIByteLenForGas = 2
+const sliceHeaderSizeForGas = 24
+
 func (e *esdtNFTAddUri) getGasCostForURIStore(vmInput *vmcommon.ContractCallInput) uint64 {
 	lenURIs := 0
+	fixLimits := e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
 	for _, uri := range vmInput.Arguments[2:] {
-		lenURIs += len(uri)
+		uriLen := len(uri)
+		if fixLimits && uriLen < minURIByteLenForGas {
+			uriLen = minURIByteLenForGas
+		}
+		lenURIs += uriLen
 	}
 	return uint64(lenURIs) * e.gasConfig.StorePerByte
 }

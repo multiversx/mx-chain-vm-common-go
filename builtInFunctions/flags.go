@@ -1,6 +1,9 @@
 package builtInFunctions
 
-import "github.com/multiversx/mx-chain-core-go/core"
+import (
+	"github.com/multiversx/mx-chain-core-go/core"
+	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
+)
 
 // Enable epoch flags definitions
 const (
@@ -29,6 +32,7 @@ const (
 	DynamicEsdtFlag                             core.EnableEpochFlag = "DynamicEsdtFlag"
 	EGLDInESDTMultiTransferFlag                 core.EnableEpochFlag = "EGLDInESDTMultiTransferFlag"
 	FixCorrectSmallIntAndGasLimitsFlag          core.EnableEpochFlag = "FixCorrectSmallIntAndGasLimitsFlag"
+	FixRawHooksCopyGasLimitsFlag                core.EnableEpochFlag = vmcommon.FixRawHooksCopyGasLimitsFlag
 )
 
 // allFlags must have all flags used by mx-chain-vm-common-go in the current version
@@ -58,4 +62,5 @@ var allFlags = []core.EnableEpochFlag{
 	DynamicEsdtFlag,
 	EGLDInESDTMultiTransferFlag,
 	FixCorrectSmallIntAndGasLimitsFlag,
+	FixRawHooksCopyGasLimitsFlag,
 }

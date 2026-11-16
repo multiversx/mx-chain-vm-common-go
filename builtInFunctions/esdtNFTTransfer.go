@@ -231,6 +231,9 @@ func (e *esdtNFTTransfer) processNFTTransferOnSenderShard(
 	acntSnd vmcommon.UserAccountHandler,
 	vmInput *vmcommon.ContractCallInput,
 ) (*vmcommon.VMOutput, error) {
+	if check.IfNil(acntSnd) {
+		return nil, ErrNilUserAccount
+	}
 	dstAddress := vmInput.Arguments[3]
 	if len(dstAddress) != len(vmInput.CallerAddr) {
 		return nil, fmt.Errorf("%w, not a valid destination address", ErrInvalidArguments)

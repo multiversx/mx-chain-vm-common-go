@@ -67,7 +67,7 @@ func (sg *setGuardian) ProcessBuiltinFunction(
 	guardianServiceUID := vmInput.Arguments[1]
 	gasProvidedForCall := vmInput.GasProvided
 
-	err := sg.CheckIsExecutable(
+	err := sg.checkIsExecutable(
 		senderAddr,
 		vmInput.CallValue,
 		vmInput.RecipientAddr,
@@ -104,7 +104,19 @@ func (sg *setGuardian) CheckIsExecutable(
 	gasProvidedForCall uint64,
 	arguments [][]byte,
 ) error {
+	sg.mutExecution.RLock()
+	defer sg.mutExecution.RUnlock()
 
+	return sg.checkIsExecutable(senderAddr, value, receiverAddr, gasProvidedForCall, arguments)
+}
+
+func (sg *setGuardian) checkIsExecutable(
+	senderAddr []byte,
+	value *big.Int,
+	receiverAddr []byte,
+	gasProvidedForCall uint64,
+	arguments [][]byte,
+) error {
 	err := sg.checkBaseAccountGuarderArgs(
 		senderAddr,
 		receiverAddr,
@@ -134,7 +146,8 @@ func (sg *setGuardian) checkSetGuardianArgs(
 		return fmt.Errorf("%w for guardian", ErrInvalidAddress)
 	}
 
-	if len(guardianServiceUID) > serviceUIDMaxLen {
+	isEmptyServiceUID := len(guardianServiceUID) == 0 && sg.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+	if len(guardianServiceUID) > serviceUIDMaxLen || isEmptyServiceUID {
 		return fmt.Errorf("%w for guardian service", ErrInvalidServiceUID)
 	}
 

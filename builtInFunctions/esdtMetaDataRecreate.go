@@ -134,6 +134,27 @@ func getEsdtInfo(
 	storageHandler vmcommon.ESDTNFTStorageHandler,
 	globalSettingsHandler vmcommon.GlobalMetadataHandler,
 ) (*esdtStorageInfo, error) {
+	return getEsdtInfoWithOptions(vmInput, acntSnd, storageHandler, globalSettingsHandler, true)
+}
+
+func getExistingEsdtInfo(
+	vmInput *vmcommon.ContractCallInput,
+	acntSnd vmcommon.UserAccountHandler,
+	storageHandler vmcommon.ESDTNFTStorageHandler,
+	globalSettingsHandler vmcommon.GlobalMetadataHandler,
+	enableEpochsHandler vmcommon.EnableEpochsHandler,
+) (*esdtStorageInfo, error) {
+	allowCreateIfMissing := !enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+	return getEsdtInfoWithOptions(vmInput, acntSnd, storageHandler, globalSettingsHandler, allowCreateIfMissing)
+}
+
+func getEsdtInfoWithOptions(
+	vmInput *vmcommon.ContractCallInput,
+	acntSnd vmcommon.UserAccountHandler,
+	storageHandler vmcommon.ESDTNFTStorageHandler,
+	globalSettingsHandler vmcommon.GlobalMetadataHandler,
+	allowCreateIfMissing bool,
+) (*esdtStorageInfo, error) {
 	esdtTokenKey := append([]byte(baseESDTKeyPrefix), vmInput.Arguments[tokenIDIndex]...)
 	nonce := big.NewInt(0).SetBytes(vmInput.Arguments[nonceIndex]).Uint64()
 	if nonce == 0 {
@@ -150,6 +171,9 @@ func getEsdtInfo(
 			return nil, err
 		}
 
+		if (esdtData == nil || esdtData.TokenMetaData == nil) && !allowCreateIfMissing {
+			return nil, ErrNFTDoesNotHaveMetadata
+		}
 		if esdtData == nil {
 			esdtData = &esdt.ESDigitalToken{
 				Value: big.NewInt(0),
@@ -176,6 +200,9 @@ func getEsdtInfo(
 	}
 
 	if tokenType == uint32(core.DynamicNFT) {
+		if isNew && !allowCreateIfMissing {
+			return nil, ErrNilESDTData
+		}
 		if isNew {
 			esdtData.TokenMetaData = &esdt.MetaData{
 				Nonce: nonce,
@@ -203,6 +230,9 @@ func getEsdtInfo(
 	}
 
 	if esdtData.TokenMetaData == nil {
+		if !allowCreateIfMissing {
+			return nil, ErrNFTDoesNotHaveMetadata
+		}
 		esdtData.TokenMetaData = &esdt.MetaData{
 			Nonce: nonce,
 		}

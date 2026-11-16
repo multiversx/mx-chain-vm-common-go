@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/multiversx/mx-chain-core-go/core"
+	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 	"github.com/multiversx/mx-chain-vm-common-go/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -124,4 +125,31 @@ func TestEsdtTransferParser_ParseMultiNFTTransferRejectsZeroCount(t *testing.T) 
 			require.Equal(t, ErrNotEnoughArguments, err)
 		})
 	}
+}
+
+func TestEsdtTransferParser_ParseMultiNFTTransferSenderLegWithUint64DestAddress(t *testing.T) {
+	t.Parallel()
+
+	sender := bytes.Repeat([]byte{0x11}, 32)
+	uint64Dest := make([]byte, 32)
+	uint64Dest[31] = 1
+
+	parserOn, err := NewESDTTransferParserWithEnableEpochs(&mock.MarshalizerMock{}, &mock.EnableEpochsHandlerStub{
+		IsFlagEnabledCalled: func(flag core.EnableEpochFlag) bool {
+			return flag == vmcommon.FixRawHooksCopyGasLimitsFlag
+		},
+	})
+	require.NoError(t, err)
+
+	parsedData, err := parserOn.ParseESDTTransfers(
+		sender,
+		sender,
+		core.BuiltInFunctionMultiESDTNFTTransfer,
+		[][]byte{uint64Dest, {1}, []byte("TOK-abcdef"), {0}, {5}, []byte("endpoint")},
+	)
+	require.NoError(t, err)
+	require.Equal(t, uint64Dest, parsedData.RcvAddr)
+	require.Len(t, parsedData.ESDTTransfers, 1)
+	require.Equal(t, uint64(5), parsedData.ESDTTransfers[0].ESDTValue.Uint64())
+	require.Equal(t, "endpoint", parsedData.CallFunction)
 }

@@ -292,6 +292,9 @@ func (e *esdtNFTMultiTransfer) processESDTNFTMultiTransferOnSenderShard(
 	acntSnd vmcommon.UserAccountHandler,
 	vmInput *vmcommon.ContractCallInput,
 ) (*vmcommon.VMOutput, error) {
+	if check.IfNil(acntSnd) {
+		return nil, ErrNilUserAccount
+	}
 	dstAddress := vmInput.Arguments[0]
 	if len(dstAddress) != len(vmInput.CallerAddr) {
 		return nil, fmt.Errorf("%w, not a valid destination address", ErrInvalidArguments)
@@ -596,6 +599,10 @@ func (e *esdtNFTMultiTransfer) createESDTNFTOutputTransfers(
 				marshaledNFTTransfer, err := e.marshaller.Marshal(listESDTData[i])
 				if err != nil {
 					return err
+				}
+				if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) &&
+					len(marshaledNFTTransfer) <= vmcommon.MaxLengthForValueToOptTransfer {
+					return ErrInvalidMetadata
 				}
 
 				if !skipGasUse {

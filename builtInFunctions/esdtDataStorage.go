@@ -165,7 +165,8 @@ func (e *esdtDataStorage) getESDTNFTTokenOnDestinationWithAccountsAdapterOptions
 	}
 	if retrievedEsdtData != nil && retrievedEsdtData.TokenMetaData != nil {
 		esdtData.TokenMetaData = retrievedEsdtData.TokenMetaData
-		if core.IsDynamicESDT(esdtData.Type) {
+		isDynamicRetrieved := e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) && core.IsDynamicESDT(retrievedEsdtData.Type)
+		if core.IsDynamicESDT(esdtData.Type) || isDynamicRetrieved {
 			esdtData.Reserved = retrievedEsdtData.Reserved
 		}
 	}
@@ -315,6 +316,10 @@ func (e *esdtDataStorage) AddToLiquiditySystemAcc(
 			}
 			return e.marshalAndSaveData(systemAcc, esdtData, esdtNFTTokenKey)
 		}
+	}
+
+	if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) && transferValue.Sign() == 0 {
+		return nil
 	}
 
 	esdtData.Value.Add(esdtData.Value, transferValue)
@@ -509,6 +514,9 @@ func (e *esdtDataStorage) saveESDTMetaDataToSystemAccount(
 		}
 		if isSendAlwaysFlagEnabled {
 			esdtDataOnSystemAcc.Properties = existingEsdtData.Properties
+			if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) {
+				esdtDataOnSystemAcc.Reserved = existingEsdtData.Reserved
+			}
 		}
 	}
 	if len(currentSaveData) == 0 && isSendAlwaysFlagEnabled {
