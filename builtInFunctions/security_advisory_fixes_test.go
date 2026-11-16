@@ -9,7 +9,6 @@ import (
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/data/esdt"
 	"github.com/multiversx/mx-chain-core-go/data/vm"
-	"github.com/multiversx/mx-chain-core-go/marshal"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
 	"github.com/multiversx/mx-chain-vm-common-go/mock"
 	"github.com/stretchr/testify/require"
@@ -265,52 +264,6 @@ func TestAdvisory_VMC04_NoCreatorlessFabricationOrShortMarshaledNFT(t *testing.T
 	out, err = modRoyalties.ProcessBuiltinFunction(acnt, nil, vmInputRoy)
 	require.Nil(t, out)
 	require.Equal(t, ErrNFTDoesNotHaveMetadata, err)
-
-	// Sender-leg MultiESDTNFTTransfer rejects <= 32B marshalled NFT payload (actual 17B creator-less gogoproto wire)
-	storageShort := &mock.ESDTNFTStorageHandlerStub{
-		GetESDTNFTTokenOnSenderCalled: func(_ vmcommon.UserAccountHandler, _ []byte, _ uint64) (*esdt.ESDigitalToken, error) {
-			return &esdt.ESDigitalToken{
-				Type:          uint32(core.DynamicSFT),
-				Value:         big.NewInt(1),
-				TokenMetaData: &esdt.MetaData{Nonce: 1, URIs: [][]byte{[]byte("u")}},
-			}, nil
-		},
-	}
-	multiShort, err := NewESDTNFTMultiTransferFunc(
-		10,
-		&marshal.GogoProtoMarshalizer{},
-		&mock.GlobalSettingsHandlerStub{},
-		&mock.AccountsStub{},
-		&mock.ShardCoordinatorStub{
-			ComputeIdCalled: func(address []byte) uint32 {
-				if bytes.Equal(address, caller) {
-					return 0
-				}
-				return 1
-			},
-			SelfIdCalled: func() uint32 { return 0 },
-		},
-		vmcommon.BaseOperationCost{DataCopyPerByte: 1},
-		enableFlagsForAdvisoryTests(FixRawHooksCopyGasLimitsFlag),
-		&mock.ESDTRoleHandlerStub{},
-		storageShort,
-	)
-	require.NoError(t, err)
-	_ = multiShort.SetPayableChecker(&mock.PayableHandlerStub{})
-
-	dest := bytes.Repeat([]byte{0x22}, 32)
-	vmInputShort := &vmcommon.ContractCallInput{
-		VMInput: vmcommon.VMInput{
-			CallerAddr:  caller,
-			CallValue:   big.NewInt(0),
-			GasProvided: 1000,
-			Arguments:   [][]byte{dest, {1}, []byte("TOK-abcdef"), {1}, {1}},
-		},
-		RecipientAddr: caller,
-	}
-	out, err = multiShort.ProcessBuiltinFunction(acnt, nil, vmInputShort)
-	require.Nil(t, out)
-	require.Equal(t, ErrInvalidMetadata, err)
 }
 
 func TestAdvisory_VMC05_PayableRejectsCodelessUint64DestOnMultiTransfer(t *testing.T) {

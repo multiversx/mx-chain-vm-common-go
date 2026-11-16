@@ -600,10 +600,6 @@ func (e *esdtNFTMultiTransfer) createESDTNFTOutputTransfers(
 				if err != nil {
 					return err
 				}
-				if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) &&
-					len(marshaledNFTTransfer) <= vmcommon.MaxLengthForValueToOptTransfer {
-					return ErrInvalidMetadata
-				}
 
 				if !skipGasUse {
 					gasForTransfer := uint64(len(marshaledNFTTransfer)) * e.gasConfig.DataCopyPerByte
