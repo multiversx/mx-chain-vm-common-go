@@ -152,4 +152,65 @@ func TestEsdtTransferParser_ParseMultiNFTTransferSenderLegWithUint64DestAddress(
 	require.Len(t, parsedData.ESDTTransfers, 1)
 	require.Equal(t, uint64(5), parsedData.ESDTTransfers[0].ESDTValue.Uint64())
 	require.Equal(t, "endpoint", parsedData.CallFunction)
+
+	invalidLenCases := [][]byte{
+		{1},
+		bytes.Repeat([]byte{1}, len(sender)-1),
+		bytes.Repeat([]byte{1}, len(sender)+1),
+	}
+	for _, badDest := range invalidLenCases {
+		parsedBad, errBad := parserOn.ParseESDTTransfers(
+			sender,
+			sender,
+			core.BuiltInFunctionMultiESDTNFTTransfer,
+			[][]byte{badDest, {1}, []byte("TOK-abcdef"), {0}, {5}},
+		)
+		require.Nil(t, parsedBad)
+		require.Equal(t, ErrNotEnoughArguments, errBad)
+	}
+
+	// Cross-address (sndAddr != rcvAddr) under flag accepts intra-shard OutputTransfer when args[0] == rcvAddr
+	// (including uint64-shaped smart contract addresses), while rejecting arbitrary non-matching 32-byte args[0].
+	parsedIntra, errIntra := parserOn.ParseESDTTransfers(
+		sender,
+		uint64Dest,
+		core.BuiltInFunctionMultiESDTNFTTransfer,
+		[][]byte{uint64Dest, {1}, []byte("TOK-abcdef"), {0}, {5}, []byte("endpoint")},
+	)
+	require.NoError(t, errIntra)
+	require.Equal(t, uint64Dest, parsedIntra.RcvAddr)
+	require.Len(t, parsedIntra.ESDTTransfers, 1)
+	require.Equal(t, uint64(5), parsedIntra.ESDTTransfers[0].ESDTValue.Uint64())
+
+	other := bytes.Repeat([]byte{0x22}, 32)
+	bigNonUint64 := bytes.Repeat([]byte{0x33}, 32)
+	_, errCrossOn := parserOn.ParseESDTTransfers(
+		sender,
+		other,
+		core.BuiltInFunctionMultiESDTNFTTransfer,
+		[][]byte{bigNonUint64, {1}, []byte("TOK-abcdef"), {0}, {5}, []byte("endpoint")},
+	)
+	require.Equal(t, ErrTooManyTransfers, errCrossOn)
+
+	// Flag OFF retains legacy fallback behavior
+	parserOff, err := NewESDTTransferParserWithEnableEpochs(&mock.MarshalizerMock{}, &mock.EnableEpochsHandlerStub{
+		IsFlagEnabledCalled: func(_ core.EnableEpochFlag) bool {
+			return false
+		},
+	})
+	require.NoError(t, err)
+	parsedOff, errOff := parserOff.ParseESDTTransfers(
+		sender,
+		other,
+		core.BuiltInFunctionMultiESDTNFTTransfer,
+		[][]byte{bigNonUint64, {1}, []byte("TOK-abcdef"), {0}, {5}},
+	)
+	require.NoError(t, errOff)
+	require.Equal(t, bigNonUint64, parsedOff.RcvAddr)
+
+	// Constructor nil checks
+	_, errNilMar := NewESDTTransferParserWithEnableEpochs(nil, &mock.EnableEpochsHandlerStub{})
+	require.Equal(t, ErrNilMarshalizer, errNilMar)
+	_, errNilEpochs := NewESDTTransferParserWithEnableEpochs(&mock.MarshalizerMock{}, nil)
+	require.Equal(t, ErrNilEnableEpochsHandler, errNilEpochs)
 }

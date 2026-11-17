@@ -149,10 +149,15 @@ func (e *esdtTransferParser) parseMultiESDTNFTTransfer(sndAddr, rcvAddr []byte, 
 	startIndex := uint64(1)
 	isTxAtSender := false
 
-	isSenderLeg := !check.IfNil(e.enableEpochsHandler) &&
-		e.enableEpochsHandler.IsFlagEnabled(vmcommon.FixRawHooksCopyGasLimitsFlag) &&
-		len(rcvAddr) > 0 && bytes.Equal(sndAddr, rcvAddr)
-	isFirstArgumentAnAddress := len(args[0]) == len(rcvAddr) && (isSenderLeg || !numOfTransfer.IsUint64())
+	fixFlagEnabled := !check.IfNil(e.enableEpochsHandler) &&
+		e.enableEpochsHandler.IsFlagEnabled(vmcommon.FixRawHooksCopyGasLimitsFlag)
+	isSenderLeg := fixFlagEnabled && len(rcvAddr) > 0 && bytes.Equal(sndAddr, rcvAddr)
+	if isSenderLeg && len(args[0]) != len(rcvAddr) {
+		return nil, ErrNotEnoughArguments
+	}
+	isFirstArgumentAnAddress := isSenderLeg ||
+		(fixFlagEnabled && len(rcvAddr) > 0 && bytes.Equal(args[0], rcvAddr)) ||
+		(!fixFlagEnabled && len(args[0]) == len(rcvAddr) && !numOfTransfer.IsUint64())
 	if isFirstArgumentAnAddress {
 		esdtTransfers.RcvAddr = args[0]
 		numOfTransfer.SetBytes(args[1])

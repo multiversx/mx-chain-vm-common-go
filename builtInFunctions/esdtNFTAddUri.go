@@ -2,6 +2,7 @@ package builtInFunctions
 
 import (
 	"math/big"
+	"math/bits"
 	"sync"
 
 	"github.com/multiversx/mx-chain-core-go/core"
@@ -107,8 +108,17 @@ func (e *esdtNFTAddUri) ProcessBuiltinFunction(
 		return nil, err
 	}
 
-	gasCostForStore := e.getGasCostForURIStore(vmInput)
-	if vmInput.GasProvided < e.funcGasCost+gasCostForStore {
+	fixLimits := e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+	gasCostForStore, ok := e.getGasCostForURIStore(vmInput, fixLimits)
+	if !ok {
+		return nil, ErrNotEnoughGas
+	}
+	if fixLimits {
+		totalGas, sumOK := safeAddUint64(e.funcGasCost, gasCostForStore)
+		if !sumOK || vmInput.GasProvided < totalGas {
+			return nil, ErrNotEnoughGas
+		}
+	} else if vmInput.GasProvided < e.funcGasCost+gasCostForStore {
 		return nil, ErrNotEnoughGas
 	}
 
@@ -124,10 +134,17 @@ func (e *esdtNFTAddUri) ProcessBuiltinFunction(
 	if esdtData.TokenMetaData == nil {
 		return nil, ErrNFTDoesNotHaveMetadata
 	}
-	if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) {
-		existingURIsCopyGas := uint64(len(esdtData.TokenMetaData.URIs)) * sliceHeaderSizeForGas * e.gasConfig.DataCopyPerByte
-		gasCostForStore += existingURIsCopyGas
-		if vmInput.GasProvided < e.funcGasCost+gasCostForStore {
+	if fixLimits {
+		existingURIsCopyGas, okCopy := e.getExistingURIsCopyGas(len(esdtData.TokenMetaData.URIs))
+		if !okCopy {
+			return nil, ErrNotEnoughGas
+		}
+		gasCostForStore, ok = safeAddUint64(gasCostForStore, existingURIsCopyGas)
+		if !ok {
+			return nil, ErrNotEnoughGas
+		}
+		totalGas, sumOK := safeAddUint64(e.funcGasCost, gasCostForStore)
+		if !sumOK || vmInput.GasProvided < totalGas {
 			return nil, ErrNotEnoughGas
 		}
 	}
@@ -169,17 +186,46 @@ func (e *esdtNFTAddUri) ProcessBuiltinFunction(
 const minURIByteLenForGas = 2
 const sliceHeaderSizeForGas = 24
 
-func (e *esdtNFTAddUri) getGasCostForURIStore(vmInput *vmcommon.ContractCallInput) uint64 {
-	lenURIs := 0
-	fixLimits := e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+func safeAddUint64(a, b uint64) (uint64, bool) {
+	sum, carry := bits.Add64(a, b, 0)
+	return sum, carry == 0
+}
+
+func safeMulUint64(a, b uint64) (uint64, bool) {
+	hi, prod := bits.Mul64(a, b)
+	return prod, hi == 0
+}
+
+func (e *esdtNFTAddUri) getExistingURIsCopyGas(numExistingURIs int) (uint64, bool) {
+	headersBytes, ok := safeMulUint64(uint64(numExistingURIs), sliceHeaderSizeForGas)
+	if !ok {
+		return 0, false
+	}
+	return safeMulUint64(headersBytes, e.gasConfig.DataCopyPerByte)
+}
+
+func (e *esdtNFTAddUri) getGasCostForURIStore(vmInput *vmcommon.ContractCallInput, fixLimits bool) (uint64, bool) {
+	if !fixLimits {
+		lenURIs := 0
+		for _, uri := range vmInput.Arguments[2:] {
+			lenURIs += len(uri)
+		}
+		return uint64(lenURIs) * e.gasConfig.StorePerByte, true
+	}
+
+	lenURIs := uint64(0)
 	for _, uri := range vmInput.Arguments[2:] {
 		uriLen := len(uri)
-		if fixLimits && uriLen < minURIByteLenForGas {
+		if uriLen < minURIByteLenForGas {
 			uriLen = minURIByteLenForGas
 		}
-		lenURIs += uriLen
+		var ok bool
+		lenURIs, ok = safeAddUint64(lenURIs, uint64(uriLen))
+		if !ok {
+			return 0, false
+		}
 	}
-	return uint64(lenURIs) * e.gasConfig.StorePerByte
+	return safeMulUint64(lenURIs, e.gasConfig.StorePerByte)
 }
 
 // IsInterfaceNil returns true if underlying object in nil

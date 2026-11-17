@@ -52,7 +52,13 @@ func NewOperationDataFieldParser(args *ArgsOperationDataFieldParser) (*operation
 	}
 
 	argsParser := parsers.NewCallArgsParser()
-	esdtTransferParser, err := parsers.NewESDTTransferParser(args.Marshalizer)
+	var esdtTransferParser vmcommon.ESDTTransferParser
+	var err error
+	if check.IfNil(args.EnableEpochsHandler) {
+		esdtTransferParser, err = parsers.NewESDTTransferParser(args.Marshalizer)
+	} else {
+		esdtTransferParser, err = parsers.NewESDTTransferParserWithEnableEpochs(args.Marshalizer, args.EnableEpochsHandler)
+	}
 	if err != nil {
 		return nil, err
 	}

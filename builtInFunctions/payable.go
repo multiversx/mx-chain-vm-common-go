@@ -2,7 +2,6 @@ package builtInFunctions
 
 import (
 	"bytes"
-	"math/big"
 
 	"github.com/multiversx/mx-chain-core-go/core"
 	"github.com/multiversx/mx-chain-core-go/core/check"
@@ -60,19 +59,9 @@ func (p *payableCheck) mustVerifyPayable(vmInput *vmcommon.ContractCallInput, mi
 	return true
 }
 
-func (p *payableCheck) isUint64MultiTransferSenderDest(vmInput *vmcommon.ContractCallInput, dstAddress []byte) bool {
-	if !p.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) {
-		return false
-	}
-	if vmInput.Function != core.BuiltInFunctionMultiESDTNFTTransfer || !bytes.Equal(vmInput.CallerAddr, vmInput.RecipientAddr) {
-		return false
-	}
-	return big.NewInt(0).SetBytes(dstAddress).IsUint64()
-}
-
 // CheckPayable returns error if the destination account a non-payable smart contract and there is no sc call after transfer
 func (p *payableCheck) CheckPayable(vmInput *vmcommon.ContractCallInput, dstAddress []byte, minLenArguments int) error {
-	if !p.mustVerifyPayable(vmInput, minLenArguments) && !p.isUint64MultiTransferSenderDest(vmInput, dstAddress) {
+	if !p.mustVerifyPayable(vmInput, minLenArguments) {
 		return nil
 	}
 
@@ -95,7 +84,7 @@ func (p *payableCheck) DetermineIsSCCallAfter(vmInput *vmcommon.ContractCallInpu
 	if vmInput.ReturnCallAfterError && vmInput.CallType != vm.AsynchronousCallBack {
 		return false
 	}
-	if !vmcommon.IsSmartContractAddress(destAddress) || p.isUint64MultiTransferSenderDest(vmInput, destAddress) {
+	if !vmcommon.IsSmartContractAddress(destAddress) {
 		return false
 	}
 	if p.enableEpochsHandler.IsFlagEnabled(CheckFunctionArgumentFlag) {

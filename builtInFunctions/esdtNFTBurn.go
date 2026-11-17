@@ -127,17 +127,17 @@ func (e *esdtNFTBurn) ProcessBuiltinFunction(
 
 	esdtData.Value.Sub(esdtData.Value, quantityToBurn)
 
-	keepMetaDataOnZeroLiquidity := fixLimits && (esdtData.Type == uint32(core.DynamicSFT) || esdtData.Type == uint32(core.DynamicMeta))
 	properties := vmcommon.NftSaveArgs{
 		MustUpdateAllFields:         false,
 		IsReturnWithError:           vmInput.ReturnCallAfterError,
-		KeepMetaDataOnZeroLiquidity: keepMetaDataOnZeroLiquidity,
+		KeepMetaDataOnZeroLiquidity: false,
 	}
 	_, err = e.esdtStorageHandler.SaveESDTNFTToken(acntSnd.AddressBytes(), acntSnd, esdtTokenKey, nonce, esdtData, properties)
 	if err != nil {
 		return nil, err
 	}
 
+	keepMetaDataOnZeroLiquidity := fixLimits && (esdtData.Type == uint32(core.DynamicSFT) || esdtData.Type == uint32(core.DynamicMeta))
 	err = e.esdtStorageHandler.AddToLiquiditySystemAcc(esdtTokenKey, esdtData.Type, nonce, big.NewInt(0).Neg(quantityToBurn), keepMetaDataOnZeroLiquidity)
 	if err != nil {
 		return nil, err
