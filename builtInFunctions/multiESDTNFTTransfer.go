@@ -580,6 +580,8 @@ func (e *esdtNFTMultiTransfer) createESDTNFTOutputTransfers(
 	multiTransferCallArgs = append(multiTransferCallArgs, numTokenTransfer)
 
 	isCrossShard := e.shardCoordinator.SelfId() != e.shardCoordinator.ComputeId(dstAddress)
+	fixLimits := e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+	priorMarshaledLen := uint64(0)
 	for i, esdtTransfer := range listESDTTransfers {
 		multiTransferCallArgs = append(multiTransferCallArgs, esdtTransfer.ESDTTokenName)
 		nonceAsBytes := []byte{0}
@@ -601,17 +603,25 @@ func (e *esdtNFTMultiTransfer) createESDTNFTOutputTransfers(
 				if err != nil {
 					return err
 				}
-				if isCrossShard && e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) &&
+				if isCrossShard && fixLimits &&
 					len(marshaledNFTTransfer) <= vmcommon.MaxLengthForValueToOptTransfer {
 					return ErrInvalidMetadata
 				}
 
 				if !skipGasUse {
-					gasForTransfer := uint64(len(marshaledNFTTransfer)) * e.gasConfig.DataCopyPerByte
-					if gasForTransfer > vmOutput.GasRemaining {
+					marshaledLen := uint64(len(marshaledNFTTransfer))
+					gasForTransfer, ok := computeCrossShardNFTDataGas(
+						marshaledLen,
+						priorMarshaledLen,
+						isCrossShard,
+						fixLimits,
+						e.gasConfig,
+					)
+					if !ok || gasForTransfer > vmOutput.GasRemaining {
 						return ErrNotEnoughGas
 					}
 					vmOutput.GasRemaining -= gasForTransfer
+					priorMarshaledLen += marshaledLen
 				}
 
 				multiTransferCallArgs = append(multiTransferCallArgs, marshaledNFTTransfer)

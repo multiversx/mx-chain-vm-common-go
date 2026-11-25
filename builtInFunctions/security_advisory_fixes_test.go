@@ -882,3 +882,419 @@ func TestAdvisory_VMC08_MetadataReservedAndZeroBurnAddQuantity(t *testing.T) {
 		require.NotEmpty(t, retainedRaw)
 	})
 }
+
+func TestAdvisory_CrossShardNFTMetadataPersistGas(t *testing.T) {
+	t.Parallel()
+
+	gogoMarshalizer := &marshal.GogoProtoMarshalizer{}
+	sender := bytes.Repeat([]byte{0x11}, 32)
+	dest := bytes.Repeat([]byte{0x22}, 32)
+	const (
+		funcGasCost   = uint64(200_000)
+		dataCopyCost  = uint64(50)
+		persistCost   = uint64(1_000)
+		gasProvidedHi = uint64(2_000_000_000)
+	)
+	gasCfg := vmcommon.BaseOperationCost{
+		DataCopyPerByte: dataCopyCost,
+		PersistPerByte:  persistCost,
+	}
+
+	makeStorageWithTokens := func(tokens map[uint64]*esdt.ESDigitalToken) vmcommon.ESDTNFTStorageHandler {
+		return &mock.ESDTNFTStorageHandlerStub{
+			GetESDTNFTTokenOnSenderCalled: func(_ vmcommon.UserAccountHandler, _ []byte, nonce uint64) (*esdt.ESDigitalToken, error) {
+				tok, ok := tokens[nonce]
+				if !ok {
+					return nil, ErrNFTTokenDoesNotExist
+				}
+				return &esdt.ESDigitalToken{
+					Type:          tok.Type,
+					Value:         new(big.Int).Set(tok.Value),
+					TokenMetaData: tok.TokenMetaData,
+				}, nil
+			},
+			SaveESDTNFTTokenCalled: func(_ []byte, _ vmcommon.UserAccountHandler, _ []byte, _ uint64, _ *esdt.ESDigitalToken, _ vmcommon.NftSaveArgs) ([]byte, error) {
+				return nil, nil
+			},
+			GetESDTNFTTokenOnDestinationCalled: func(_ vmcommon.UserAccountHandler, _ []byte, _ uint64) (*esdt.ESDigitalToken, bool, error) {
+				return &esdt.ESDigitalToken{Value: big.NewInt(0)}, true, nil
+			},
+			WasAlreadySentToDestinationShardAndUpdateStateCalled: func(_ []byte, _ uint64, _ []byte) (bool, error) {
+				return false, nil
+			},
+		}
+	}
+
+	makeShardCoord := func(dstShard uint32) vmcommon.Coordinator {
+		return &mock.ShardCoordinatorStub{
+			SelfIdCalled: func() uint32 { return 0 },
+			ComputeIdCalled: func(addr []byte) uint32 {
+				if bytes.Equal(addr, dest) {
+					return dstShard
+				}
+				return 0
+			},
+			SameShardCalled: func(_, _ []byte) bool {
+				return dstShard == 0
+			},
+		}
+	}
+
+	makeEpochs := func(flagOn bool, extra ...core.EnableEpochFlag) vmcommon.EnableEpochsHandler {
+		if flagOn {
+			extra = append(extra, FixRawHooksCopyGasLimitsFlag)
+		}
+		return enableFlagsForAdvisoryTests(extra...)
+	}
+
+	makeAccounts := func(dstShard uint32) vmcommon.AccountsAdapter {
+		return &mock.AccountsStub{
+			LoadAccountCalled: func(addr []byte) (vmcommon.AccountHandler, error) {
+				if dstShard == 0 {
+					return mock.NewUserAccount(addr), nil
+				}
+				return nil, errors.New("cross-shard")
+			},
+		}
+	}
+
+	marshalSize := func(tok *esdt.ESDigitalToken) uint64 {
+		raw, err := gogoMarshalizer.Marshal(&esdt.ESDigitalToken{
+			Type:          tok.Type,
+			Value:         big.NewInt(1),
+			TokenMetaData: tok.TokenMetaData,
+		})
+		require.NoError(t, err)
+		return uint64(len(raw))
+	}
+
+	smallToken := &esdt.ESDigitalToken{
+		Type:  uint32(core.SemiFungible),
+		Value: big.NewInt(11),
+		TokenMetaData: &esdt.MetaData{
+			Nonce:   1,
+			Name:    []byte("small"),
+			Creator: sender,
+			URIs:    [][]byte{bytes.Repeat([]byte("u"), 100)},
+		},
+	}
+	require.LessOrEqual(t, marshalSize(smallToken), maxFreeCrossShardNFTMetadataBytes)
+
+	largeAttackSFT := &esdt.ESDigitalToken{
+		Type:  uint32(core.SemiFungible),
+		Value: big.NewInt(11),
+		TokenMetaData: &esdt.MetaData{
+			Nonce:   2,
+			Name:    []byte("sft"),
+			Creator: sender,
+			URIs:    [][]byte{bytes.Repeat([]byte("a"), 393_000)},
+		},
+	}
+	largeAttackLen := marshalSize(largeAttackSFT)
+	require.Greater(t, largeAttackLen, maxFreeCrossShardNFTMetadataBytes)
+
+	mediumToken1 := &esdt.ESDigitalToken{
+		Type:  uint32(core.NonFungible),
+		Value: big.NewInt(1),
+		TokenMetaData: &esdt.MetaData{
+			Nonce:   3,
+			Name:    []byte("m1"),
+			Creator: sender,
+			URIs:    [][]byte{bytes.Repeat([]byte("b"), 250)},
+		},
+	}
+	mediumToken2 := &esdt.ESDigitalToken{
+		Type:  uint32(core.NonFungible),
+		Value: big.NewInt(1),
+		TokenMetaData: &esdt.MetaData{
+			Nonce:   4,
+			Name:    []byte("m2"),
+			Creator: sender,
+			URIs:    [][]byte{bytes.Repeat([]byte("c"), 250)},
+		},
+	}
+	mediumToken3 := &esdt.ESDigitalToken{
+		Type:  uint32(core.NonFungible),
+		Value: big.NewInt(1),
+		TokenMetaData: &esdt.MetaData{
+			Nonce:   5,
+			Name:    []byte("m3"),
+			Creator: sender,
+			URIs:    [][]byte{bytes.Repeat([]byte("d"), 250)},
+		},
+	}
+	mediumLenSum := marshalSize(mediumToken1) + marshalSize(mediumToken2) + marshalSize(mediumToken3)
+	require.Less(t, marshalSize(mediumToken1), maxFreeCrossShardNFTMetadataBytes)
+	require.Greater(t, mediumLenSum, maxFreeCrossShardNFTMetadataBytes)
+
+	tokens := map[uint64]*esdt.ESDigitalToken{
+		1: smallToken,
+		2: largeAttackSFT,
+		3: mediumToken1,
+		4: mediumToken2,
+		5: mediumToken3,
+	}
+
+	t.Run("ESDTNFTTransfer", func(t *testing.T) {
+		t.Parallel()
+
+		testCases := []struct {
+			name            string
+			dstShard        uint32
+			flagOn          bool
+			nonce           uint64
+			gasProvided     uint64
+			returnWithError bool
+			expectedErr     error
+			expectedUsed    uint64
+		}{
+			{
+				name:         "cross-shard small NFT <= 512B has 0 persist gas (flag on)",
+				dstShard:     1,
+				flagOn:       true,
+				nonce:        1,
+				gasProvided:  10_000_000,
+				expectedUsed: funcGasCost + marshalSize(smallToken)*dataCopyCost,
+			},
+			{
+				name:        "cross-shard 393KB SFT blocked under 600M gas cap (flag on)",
+				dstShard:    1,
+				flagOn:      true,
+				nonce:       2,
+				gasProvided: 600_000_000,
+				expectedErr: ErrNotEnoughGas,
+			},
+			{
+				name:        "cross-shard 393KB SFT exact gas consumed with sufficient gas (flag on)",
+				dstShard:    1,
+				flagOn:      true,
+				nonce:       2,
+				gasProvided: gasProvidedHi,
+				expectedUsed: funcGasCost +
+					largeAttackLen*dataCopyCost +
+					2*(largeAttackLen-maxFreeCrossShardNFTMetadataBytes)*persistCost,
+			},
+			{
+				name:         "cross-shard 393KB SFT cheap without flag (baseline vulnerability)",
+				dstShard:     1,
+				flagOn:       false,
+				nonce:        2,
+				gasProvided:  600_000_000,
+				expectedUsed: funcGasCost + largeAttackLen*dataCopyCost,
+			},
+			{
+				name:         "intra-shard large NFT has 0 persist gas even with flag on",
+				dstShard:     0,
+				flagOn:       true,
+				nonce:        2,
+				gasProvided:  50_000_000,
+				expectedUsed: funcGasCost + largeAttackLen*dataCopyCost,
+			},
+			{
+				name:            "ReturnCallAfterError skips gas charge",
+				dstShard:        1,
+				flagOn:          true,
+				nonce:           2,
+				gasProvided:     123_456,
+				returnWithError: true,
+				expectedUsed:    0,
+			},
+		}
+
+		for _, tc := range testCases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var extraFlags []core.EnableEpochFlag
+				if tc.returnWithError {
+					extraFlags = append(extraFlags, EGLDInESDTMultiTransferFlag)
+				}
+				acnt := mock.NewUserAccount(sender)
+				nftTransfer, err := NewESDTNFTTransferFunc(
+					funcGasCost,
+					gogoMarshalizer,
+					&mock.GlobalSettingsHandlerStub{},
+					makeAccounts(tc.dstShard),
+					makeShardCoord(tc.dstShard),
+					gasCfg,
+					&mock.ESDTRoleHandlerStub{},
+					makeStorageWithTokens(tokens),
+					makeEpochs(tc.flagOn, extraFlags...),
+				)
+				require.NoError(t, err)
+				_ = nftTransfer.SetPayableChecker(&mock.PayableHandlerStub{
+					IsPayableCalled: func(_ []byte) (bool, error) { return true, nil },
+				})
+
+				vmInput := &vmcommon.ContractCallInput{
+					VMInput: vmcommon.VMInput{
+						CallerAddr:           sender,
+						CallValue:            big.NewInt(0),
+						GasProvided:          tc.gasProvided,
+						ReturnCallAfterError: tc.returnWithError,
+						Arguments:            [][]byte{[]byte("SFT-abcdef"), {byte(tc.nonce)}, {1}, dest},
+					},
+					RecipientAddr: sender,
+				}
+				out, err := nftTransfer.ProcessBuiltinFunction(acnt, nil, vmInput)
+				if tc.expectedErr != nil {
+					require.Nil(t, out)
+					require.Equal(t, tc.expectedErr, err)
+					return
+				}
+				require.NoError(t, err)
+				require.NotNil(t, out)
+				require.Equal(t, tc.expectedUsed, tc.gasProvided-out.GasRemaining)
+			})
+		}
+	})
+
+	t.Run("MultiESDTNFTTransfer", func(t *testing.T) {
+		t.Parallel()
+
+		testCases := []struct {
+			name            string
+			dstShard        uint32
+			flagOn          bool
+			nonces          []uint64
+			gasProvided     uint64
+			returnWithError bool
+			expectedErr     error
+			expectedUsed    uint64
+		}{
+			{
+				name:         "cross-shard small NFT <= 512B has 0 persist gas (flag on)",
+				dstShard:     1,
+				flagOn:       true,
+				nonces:       []uint64{1},
+				gasProvided:  10_000_000,
+				expectedUsed: funcGasCost + marshalSize(smallToken)*dataCopyCost,
+			},
+			{
+				name:        "cross-shard 393KB SFT blocked under 600M gas cap (flag on)",
+				dstShard:    1,
+				flagOn:      true,
+				nonces:      []uint64{2},
+				gasProvided: 600_000_000,
+				expectedErr: ErrNotEnoughGas,
+			},
+			{
+				name:        "cross-shard 393KB SFT exact gas consumed with sufficient gas (flag on)",
+				dstShard:    1,
+				flagOn:      true,
+				nonces:      []uint64{2},
+				gasProvided: gasProvidedHi,
+				expectedUsed: funcGasCost +
+					largeAttackLen*dataCopyCost +
+					2*(largeAttackLen-maxFreeCrossShardNFTMetadataBytes)*persistCost,
+			},
+			{
+				name:         "cross-shard 393KB SFT cheap without flag (baseline vulnerability)",
+				dstShard:     1,
+				flagOn:       false,
+				nonces:       []uint64{2},
+				gasProvided:  600_000_000,
+				expectedUsed: funcGasCost + largeAttackLen*dataCopyCost,
+			},
+			{
+				name:        "cross-shard 3x ~300B NFTs share single 512B free budget",
+				dstShard:    1,
+				flagOn:      true,
+				nonces:      []uint64{3, 4, 5},
+				gasProvided: 50_000_000,
+				expectedUsed: 3*funcGasCost +
+					mediumLenSum*dataCopyCost +
+					2*(mediumLenSum-maxFreeCrossShardNFTMetadataBytes)*persistCost,
+			},
+			{
+				name:         "intra-shard 3x ~300B NFTs have 0 persist gas even with flag on",
+				dstShard:     0,
+				flagOn:       true,
+				nonces:       []uint64{3, 4, 5},
+				gasProvided:  50_000_000,
+				expectedUsed: 3*funcGasCost + mediumLenSum*dataCopyCost,
+			},
+			{
+				name:            "ReturnCallAfterError skips gas charge",
+				dstShard:        1,
+				flagOn:          true,
+				nonces:          []uint64{2},
+				gasProvided:     123_456,
+				returnWithError: true,
+				expectedUsed:    0,
+			},
+		}
+
+		for _, tc := range testCases {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var extraFlags []core.EnableEpochFlag
+				if tc.returnWithError {
+					extraFlags = append(extraFlags, EGLDInESDTMultiTransferFlag)
+				}
+				acnt := mock.NewUserAccount(sender)
+				multiTransfer, err := NewESDTNFTMultiTransferFunc(
+					funcGasCost,
+					gogoMarshalizer,
+					&mock.GlobalSettingsHandlerStub{},
+					makeAccounts(tc.dstShard),
+					makeShardCoord(tc.dstShard),
+					gasCfg,
+					makeEpochs(tc.flagOn, extraFlags...),
+					&mock.ESDTRoleHandlerStub{},
+					makeStorageWithTokens(tokens),
+				)
+				require.NoError(t, err)
+				_ = multiTransfer.SetPayableChecker(&mock.PayableHandlerStub{
+					IsPayableCalled: func(_ []byte) (bool, error) { return true, nil },
+				})
+
+				args := [][]byte{dest, {byte(len(tc.nonces))}}
+				for _, nonce := range tc.nonces {
+					args = append(args, []byte("SFT-abcdef"), []byte{byte(nonce)}, []byte{1})
+				}
+				vmInput := &vmcommon.ContractCallInput{
+					VMInput: vmcommon.VMInput{
+						CallerAddr:           sender,
+						CallValue:            big.NewInt(0),
+						GasProvided:          tc.gasProvided,
+						ReturnCallAfterError: tc.returnWithError,
+						Arguments:            args,
+					},
+					RecipientAddr: sender,
+				}
+				out, err := multiTransfer.ProcessBuiltinFunction(acnt, nil, vmInput)
+				if tc.expectedErr != nil {
+					require.Nil(t, out)
+					require.Equal(t, tc.expectedErr, err)
+					return
+				}
+				require.NoError(t, err)
+				require.NotNil(t, out)
+				require.Equal(t, tc.expectedUsed, tc.gasProvided-out.GasRemaining)
+			})
+		}
+	})
+
+	t.Run("computeCrossShardNFTDataGas overflow boundary", func(t *testing.T) {
+		t.Parallel()
+
+		_, ok := computeCrossShardNFTDataGas(2, 0, true, true, vmcommon.BaseOperationCost{DataCopyPerByte: math.MaxUint64})
+		require.False(t, ok)
+
+		_, ok = computeCrossShardNFTDataGas(10, math.MaxUint64-5, true, true, gasCfg)
+		require.False(t, ok)
+
+		_, ok = computeCrossShardNFTDataGas(math.MaxUint64/2+1, 512, true, true, gasCfg)
+		require.False(t, ok)
+
+		_, ok = computeCrossShardNFTDataGas(600, 0, true, true, vmcommon.BaseOperationCost{
+			DataCopyPerByte: 1,
+			PersistPerByte:  math.MaxUint64/100 + 1,
+		})
+		require.False(t, ok)
+	})
+}
