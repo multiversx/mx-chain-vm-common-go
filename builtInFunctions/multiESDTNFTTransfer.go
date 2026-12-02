@@ -292,6 +292,9 @@ func (e *esdtNFTMultiTransfer) processESDTNFTMultiTransferOnSenderShard(
 	acntSnd vmcommon.UserAccountHandler,
 	vmInput *vmcommon.ContractCallInput,
 ) (*vmcommon.VMOutput, error) {
+	if check.IfNil(acntSnd) {
+		return nil, ErrNilUserAccount
+	}
 	dstAddress := vmInput.Arguments[0]
 	if len(dstAddress) != len(vmInput.CallerAddr) {
 		return nil, fmt.Errorf("%w, not a valid destination address", ErrInvalidArguments)
@@ -576,6 +579,9 @@ func (e *esdtNFTMultiTransfer) createESDTNFTOutputTransfers(
 	numTokenTransfer := big.NewInt(int64(len(listESDTTransfers))).Bytes()
 	multiTransferCallArgs = append(multiTransferCallArgs, numTokenTransfer)
 
+	isCrossShard := e.shardCoordinator.SelfId() != e.shardCoordinator.ComputeId(dstAddress)
+	fixLimits := e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+	priorMarshaledLen := uint64(0)
 	for i, esdtTransfer := range listESDTTransfers {
 		multiTransferCallArgs = append(multiTransferCallArgs, esdtTransfer.ESDTTokenName)
 		nonceAsBytes := []byte{0}
@@ -597,13 +603,25 @@ func (e *esdtNFTMultiTransfer) createESDTNFTOutputTransfers(
 				if err != nil {
 					return err
 				}
+				if isCrossShard && fixLimits &&
+					len(marshaledNFTTransfer) <= vmcommon.MaxLengthForValueToOptTransfer {
+					return ErrInvalidMetadata
+				}
 
 				if !skipGasUse {
-					gasForTransfer := uint64(len(marshaledNFTTransfer)) * e.gasConfig.DataCopyPerByte
-					if gasForTransfer > vmOutput.GasRemaining {
+					marshaledLen := uint64(len(marshaledNFTTransfer))
+					gasForTransfer, ok := computeCrossShardNFTDataGas(
+						marshaledLen,
+						priorMarshaledLen,
+						isCrossShard,
+						fixLimits,
+						e.gasConfig,
+					)
+					if !ok || gasForTransfer > vmOutput.GasRemaining {
 						return ErrNotEnoughGas
 					}
 					vmOutput.GasRemaining -= gasForTransfer
+					priorMarshaledLen += marshaledLen
 				}
 
 				multiTransferCallArgs = append(multiTransferCallArgs, marshaledNFTTransfer)
@@ -623,7 +641,7 @@ func (e *esdtNFTMultiTransfer) createESDTNFTOutputTransfers(
 
 	isSCCallAfter := e.payableHandler.DetermineIsSCCallAfter(vmInput, dstAddress, int(minNumOfArguments))
 
-	if e.shardCoordinator.SelfId() != e.shardCoordinator.ComputeId(dstAddress) {
+	if isCrossShard {
 		gasToTransfer := uint64(0)
 		if isSCCallAfter {
 			gasToTransfer = vmOutput.GasRemaining

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/multiversx/mx-chain-core-go/core"
 	vmcommon "github.com/multiversx/mx-chain-vm-common-go"
+	"github.com/multiversx/mx-chain-vm-common-go/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -97,6 +99,32 @@ func TestMultiESDTNFTTransferParse(t *testing.T) {
 			Tokens:           []string{"MIIU-abcd", vmcommon.EGLDIdentifier},
 			Receivers:        [][]byte{rcv, rcv},
 			ReceiversShardID: []uint32{1, 1},
+		}, res)
+	})
+
+	t.Run("MultiESDTNFTTransferUint64DestWithEnableEpochs", func(t *testing.T) {
+		t.Parallel()
+
+		argsWithEpochs := createMockArgumentsOperationParser()
+		argsWithEpochs.EnableEpochsHandler = &mock.EnableEpochsHandlerStub{
+			IsFlagEnabledCalled: func(flag core.EnableEpochFlag) bool {
+				return flag == core.EnableEpochFlag("FixRawHooksCopyGasLimitsFlag")
+			},
+		}
+		parserWithEpochs, err := NewOperationDataFieldParser(argsWithEpochs)
+		require.NoError(t, err)
+
+		// Destination 0x00..0001 fits in uint64, would be misparsed without EnableEpochsHandler
+		dataField := []byte("MultiESDTNFTTransfer@0000000000000000000000000000000000000000000000000000000000000001@01@4d4949552d61626364@00@05@666e")
+		res := parserWithEpochs.Parse(dataField, sender, sender, 3, 0)
+		rcv, _ := hex.DecodeString("0000000000000000000000000000000000000000000000000000000000000001")
+		require.Equal(t, &ResponseParseData{
+			Operation:        "MultiESDTNFTTransfer",
+			Function:         "fn",
+			ESDTValues:       []string{"5"},
+			Tokens:           []string{"MIIU-abcd"},
+			Receivers:        [][]byte{rcv},
+			ReceiversShardID: []uint32{1},
 		}, res)
 	})
 }

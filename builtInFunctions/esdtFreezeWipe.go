@@ -76,6 +76,9 @@ func (e *esdtFreezeWipe) ProcessBuiltinFunction(
 	if check.IfNil(acntDst) {
 		return nil, ErrNilUserAccount
 	}
+	if e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag) && vmcommon.IsSystemAccountAddress(vmInput.RecipientAddr) {
+		return nil, ErrInvalidRcvAddr
+	}
 
 	esdtTokenKey := append(e.keyPrefix, vmInput.Arguments[0]...)
 	identifier, nonce := extractTokenIdentifierAndNonceESDTWipe(vmInput.Arguments[0])

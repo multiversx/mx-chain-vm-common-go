@@ -15,6 +15,7 @@ type esdtNFTBurn struct {
 	esdtStorageHandler    vmcommon.ESDTNFTStorageHandler
 	globalSettingsHandler vmcommon.ExtendedESDTGlobalSettingsHandler
 	rolesHandler          vmcommon.ESDTRoleHandler
+	enableEpochsHandler   vmcommon.EnableEpochsHandler
 	funcGasCost           uint64
 	mutExecution          sync.RWMutex
 }
@@ -44,6 +45,27 @@ func NewESDTNFTBurnFunc(
 		funcGasCost:           funcGasCost,
 		mutExecution:          sync.RWMutex{},
 	}
+
+	return e, nil
+}
+
+// NewESDTNFTBurnFuncWithEnableEpochs returns the esdt NFT burn built-in function component with enable epochs handler
+func NewESDTNFTBurnFuncWithEnableEpochs(
+	funcGasCost uint64,
+	esdtStorageHandler vmcommon.ESDTNFTStorageHandler,
+	globalSettingsHandler vmcommon.ExtendedESDTGlobalSettingsHandler,
+	rolesHandler vmcommon.ESDTRoleHandler,
+	enableEpochsHandler vmcommon.EnableEpochsHandler,
+) (*esdtNFTBurn, error) {
+	if check.IfNil(enableEpochsHandler) {
+		return nil, ErrNilEnableEpochsHandler
+	}
+
+	e, err := NewESDTNFTBurnFunc(funcGasCost, esdtStorageHandler, globalSettingsHandler, rolesHandler)
+	if err != nil {
+		return nil, err
+	}
+	e.enableEpochsHandler = enableEpochsHandler
 
 	return e, nil
 }
@@ -98,7 +120,8 @@ func (e *esdtNFTBurn) ProcessBuiltinFunction(
 	}
 
 	quantityToBurn := big.NewInt(0).SetBytes(vmInput.Arguments[2])
-	if esdtData.Value.Cmp(quantityToBurn) < 0 {
+	fixLimits := !check.IfNil(e.enableEpochsHandler) && e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+	if esdtData.Value.Cmp(quantityToBurn) < 0 || (fixLimits && quantityToBurn.Cmp(zero) <= 0) {
 		return nil, ErrInvalidNFTQuantity
 	}
 
@@ -114,7 +137,8 @@ func (e *esdtNFTBurn) ProcessBuiltinFunction(
 		return nil, err
 	}
 
-	err = e.esdtStorageHandler.AddToLiquiditySystemAcc(esdtTokenKey, esdtData.Type, nonce, big.NewInt(0).Neg(quantityToBurn), false)
+	keepMetaDataOnZeroLiquidity := fixLimits && (esdtData.Type == uint32(core.DynamicSFT) || esdtData.Type == uint32(core.DynamicMeta))
+	err = e.esdtStorageHandler.AddToLiquiditySystemAcc(esdtTokenKey, esdtData.Type, nonce, big.NewInt(0).Neg(quantityToBurn), keepMetaDataOnZeroLiquidity)
 	if err != nil {
 		return nil, err
 	}

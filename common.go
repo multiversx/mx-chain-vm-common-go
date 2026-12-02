@@ -36,6 +36,9 @@ const ESDTRoleBurnForAll = "ESDTRoleBurnForAll"
 // EGLDIdentifier represents the identifier for the EGLD in case of a transfer with MultIESDTNFTTransfer built-in function
 const EGLDIdentifier = "EGLD-000000"
 
+// FixRawHooksCopyGasLimitsFlag defines the flag that activates raw hooks copy gas limits and built-in hardening
+const FixRawHooksCopyGasLimitsFlag core.EnableEpochFlag = "FixRawHooksCopyGasLimitsFlag"
+
 // ValidateToken - validates the token ID
 func ValidateToken(tokenID []byte) bool {
 	tokenIDLen := len(tokenID)

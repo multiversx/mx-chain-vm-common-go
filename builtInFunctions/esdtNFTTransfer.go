@@ -231,6 +231,9 @@ func (e *esdtNFTTransfer) processNFTTransferOnSenderShard(
 	acntSnd vmcommon.UserAccountHandler,
 	vmInput *vmcommon.ContractCallInput,
 ) (*vmcommon.VMOutput, error) {
+	if check.IfNil(acntSnd) {
+		return nil, ErrNilUserAccount
+	}
 	dstAddress := vmInput.Arguments[3]
 	if len(dstAddress) != len(vmInput.CallerAddr) {
 		return nil, fmt.Errorf("%w, not a valid destination address", ErrInvalidArguments)
@@ -420,6 +423,48 @@ func hasDynamicRole(account vmcommon.UserAccountHandler, tokenID []byte, marshal
 	return false, nil
 }
 
+const maxFreeCrossShardNFTMetadataBytes = uint64(512)
+
+func computeCrossShardNFTDataGas(
+	marshaledLen uint64,
+	priorMarshaledLen uint64,
+	isCrossShard bool,
+	fixLimits bool,
+	gasConfig vmcommon.BaseOperationCost,
+) (uint64, bool) {
+	copyGas, ok := safeMulUint64(marshaledLen, gasConfig.DataCopyPerByte)
+	if !ok {
+		return 0, false
+	}
+	if !fixLimits || !isCrossShard {
+		return copyGas, true
+	}
+
+	totalLen, ok := safeAddUint64(priorMarshaledLen, marshaledLen)
+	if !ok {
+		return 0, false
+	}
+	if totalLen <= maxFreeCrossShardNFTMetadataBytes {
+		return copyGas, true
+	}
+
+	billableBytes := totalLen - maxFreeCrossShardNFTMetadataBytes
+	if priorMarshaledLen >= maxFreeCrossShardNFTMetadataBytes {
+		billableBytes = marshaledLen
+	}
+
+	hexLen, ok := safeMulUint64(billableBytes, 2)
+	if !ok {
+		return 0, false
+	}
+	persistGas, ok := safeMulUint64(hexLen, gasConfig.PersistPerByte)
+	if !ok {
+		return 0, false
+	}
+
+	return safeAddUint64(copyGas, persistGas)
+}
+
 func (e *esdtNFTTransfer) createNFTOutputTransfers(
 	vmInput *vmcommon.ContractCallInput,
 	vmOutput *vmcommon.VMOutput,
@@ -437,6 +482,7 @@ func (e *esdtNFTTransfer) createNFTOutputTransfers(
 		return err
 	}
 
+	isCrossShard := e.shardCoordinator.SelfId() != e.shardCoordinator.ComputeId(dstAddress)
 	if !wasAlreadySent || esdtTransferData.Value.Cmp(oneValue) == 0 {
 		marshaledNFTTransfer, err := e.marshaller.Marshal(esdtTransferData)
 		if err != nil {
@@ -444,8 +490,15 @@ func (e *esdtNFTTransfer) createNFTOutputTransfers(
 		}
 
 		if !noGasUse {
-			gasForTransfer := uint64(len(marshaledNFTTransfer)) * e.gasConfig.DataCopyPerByte
-			if gasForTransfer > vmOutput.GasRemaining {
+			fixLimits := e.enableEpochsHandler.IsFlagEnabled(FixRawHooksCopyGasLimitsFlag)
+			gasForTransfer, ok := computeCrossShardNFTDataGas(
+				uint64(len(marshaledNFTTransfer)),
+				0,
+				isCrossShard,
+				fixLimits,
+				e.gasConfig,
+			)
+			if !ok || gasForTransfer > vmOutput.GasRemaining {
 				return ErrNotEnoughGas
 			}
 			vmOutput.GasRemaining -= gasForTransfer
@@ -462,7 +515,7 @@ func (e *esdtNFTTransfer) createNFTOutputTransfers(
 
 	isSCCallAfter := e.payableHandler.DetermineIsSCCallAfter(vmInput, dstAddress, core.MinLenArgumentsESDTNFTTransfer)
 
-	if e.shardCoordinator.SelfId() != e.shardCoordinator.ComputeId(dstAddress) {
+	if isCrossShard {
 		gasToTransfer := uint64(0)
 		if isSCCallAfter {
 			gasToTransfer = vmOutput.GasRemaining

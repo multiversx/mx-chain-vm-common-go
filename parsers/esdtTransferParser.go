@@ -27,7 +27,8 @@ const ArgsPerTransfer = 3
 const MaxNumberOfTransferInMultiTransfer = 10000
 
 type esdtTransferParser struct {
-	marshaller vmcommon.Marshalizer
+	marshaller          vmcommon.Marshalizer
+	enableEpochsHandler vmcommon.EnableEpochsHandler
 }
 
 // NewESDTTransferParser creates a new esdt transfer parser
@@ -39,6 +40,24 @@ func NewESDTTransferParser(
 	}
 
 	return &esdtTransferParser{marshaller: marshaller}, nil
+}
+
+// NewESDTTransferParserWithEnableEpochs creates a new esdt transfer parser with enable epochs handler
+func NewESDTTransferParserWithEnableEpochs(
+	marshaller vmcommon.Marshalizer,
+	enableEpochsHandler vmcommon.EnableEpochsHandler,
+) (*esdtTransferParser, error) {
+	if check.IfNil(marshaller) {
+		return nil, ErrNilMarshalizer
+	}
+	if check.IfNil(enableEpochsHandler) {
+		return nil, ErrNilEnableEpochsHandler
+	}
+
+	return &esdtTransferParser{
+		marshaller:          marshaller,
+		enableEpochsHandler: enableEpochsHandler,
+	}, nil
 }
 
 // ParseESDTTransfers returns the list of esdt transfers, the callFunction and callArgs from the given arguments
@@ -54,7 +73,7 @@ func (e *esdtTransferParser) ParseESDTTransfers(
 	case core.BuiltInFunctionESDTNFTTransfer:
 		return e.parseSingleESDTNFTTransfer(sndAddr, rcvAddr, args)
 	case core.BuiltInFunctionMultiESDTNFTTransfer:
-		return e.parseMultiESDTNFTTransfer(rcvAddr, args)
+		return e.parseMultiESDTNFTTransfer(sndAddr, rcvAddr, args)
 	default:
 		return nil, ErrNotESDTTransferInput
 	}
@@ -116,7 +135,7 @@ func (e *esdtTransferParser) parseSingleESDTNFTTransfer(sndAddr, rcvAddr []byte,
 	return esdtTransfers, nil
 }
 
-func (e *esdtTransferParser) parseMultiESDTNFTTransfer(rcvAddr []byte, args [][]byte) (*vmcommon.ParsedESDTTransfers, error) {
+func (e *esdtTransferParser) parseMultiESDTNFTTransfer(sndAddr, rcvAddr []byte, args [][]byte) (*vmcommon.ParsedESDTTransfers, error) {
 	if len(args) < MinArgsForMultiESDTNFTTransfer {
 		return nil, ErrNotEnoughArguments
 	}
@@ -130,7 +149,15 @@ func (e *esdtTransferParser) parseMultiESDTNFTTransfer(rcvAddr []byte, args [][]
 	startIndex := uint64(1)
 	isTxAtSender := false
 
-	isFirstArgumentAnAddress := len(args[0]) == len(rcvAddr) && !numOfTransfer.IsUint64()
+	fixFlagEnabled := !check.IfNil(e.enableEpochsHandler) &&
+		e.enableEpochsHandler.IsFlagEnabled(vmcommon.FixRawHooksCopyGasLimitsFlag)
+	isSenderLeg := fixFlagEnabled && len(rcvAddr) > 0 && bytes.Equal(sndAddr, rcvAddr)
+	if isSenderLeg && len(args[0]) != len(rcvAddr) {
+		return nil, ErrNotEnoughArguments
+	}
+	isFirstArgumentAnAddress := isSenderLeg ||
+		(fixFlagEnabled && len(rcvAddr) > 0 && bytes.Equal(args[0], rcvAddr)) ||
+		(!fixFlagEnabled && len(args[0]) == len(rcvAddr) && !numOfTransfer.IsUint64())
 	if isFirstArgumentAnAddress {
 		esdtTransfers.RcvAddr = args[0]
 		numOfTransfer.SetBytes(args[1])

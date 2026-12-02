@@ -92,7 +92,7 @@ func (e *esdtModifyRoyalties) ProcessBuiltinFunction(acntSnd, _ vmcommon.UserAcc
 		return nil, ErrNotEnoughGas
 	}
 
-	esdtInfo, err := getEsdtInfo(vmInput, acntSnd, e.storageHandler, e.globalSettingsHandler)
+	esdtInfo, err := getExistingEsdtInfo(vmInput, acntSnd, e.storageHandler, e.globalSettingsHandler, e.enableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}

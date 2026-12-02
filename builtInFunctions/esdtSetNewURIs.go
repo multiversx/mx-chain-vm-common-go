@@ -83,7 +83,7 @@ func (e *esdtSetNewURIs) ProcessBuiltinFunction(acntSnd, _ vmcommon.UserAccountH
 		return nil, err
 	}
 
-	esdtInfo, err := getEsdtInfo(vmInput, acntSnd, e.storageHandler, e.globalSettingsHandler)
+	esdtInfo, err := getExistingEsdtInfo(vmInput, acntSnd, e.storageHandler, e.globalSettingsHandler, e.enableEpochsHandler)
 	if err != nil {
 		return nil, err
 	}

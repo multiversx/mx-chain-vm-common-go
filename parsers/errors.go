@@ -36,3 +36,6 @@ var ErrNilMarshalizer = errors.New("nil marshaller")
 
 // ErrTooManyTransfers signals that too many transfers are in the data
 var ErrTooManyTransfers = errors.New("too many transfers")
+
+// ErrNilEnableEpochsHandler signals that enable epochs handler is nil
+var ErrNilEnableEpochsHandler = errors.New("nil enable epochs handler")
